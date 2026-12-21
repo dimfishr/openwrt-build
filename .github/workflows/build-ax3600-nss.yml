@@ -46,9 +46,11 @@ jobs:
 
       - name: Clone pinned NSS source
         run: |
-          git clone https://github.com/qosmio/openwrt-ipq.git openwrt
+          git init openwrt
           cd openwrt
-          git checkout 981c978eff636fc7d81f0ed17b00e2a6317c949a
+          git remote add origin https://github.com/qosmio/openwrt-ipq.git
+          git fetch --no-tags --depth=1 origin 981c978eff636fc7d81f0ed17b00e2a6317c949a
+          git checkout --detach FETCH_HEAD
           echo "SOURCE_COMMIT=$(git rev-parse HEAD)" >> "$GITHUB_ENV"
 
       - name: Fetch exact published NSS baseline
