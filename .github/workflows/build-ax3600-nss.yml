@@ -1,6 +1,10 @@
 name: Build OpenWrt NSS 25.12.6 - Xiaomi AX3600
 
 on:
+  push:
+    branches:
+      - custom-build
+
   workflow_dispatch:
     inputs:
       build_jobs:
