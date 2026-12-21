@@ -1,0 +1,110 @@
+name: Build OpenWrt PPE-NSS for Xiaomi AX3600
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ax3600-ppe-nss-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 360
+    steps:
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential clang flex bison g++ gawk gcc-multilib g++-multilib gettext git libncurses-dev libssl-dev python3-setuptools rsync unzip zlib1g-dev file wget
+      - name: Checkout PPE-NSS OpenWrt source
+        uses: actions/checkout@v4
+        with:
+          repository: JuliusBairaktaris/openwrt-ppe-nss
+          ref: db8927aa7093b19767e077bd9918da97b4a2e862
+          path: openwrt
+      - name: Checkout pinned builder
+        uses: actions/checkout@v4
+        with:
+          repository: JuliusBairaktaris/Qualcommax_NSS_Builder
+          ref: 5173e03eaeda2d3f13f2993325d79b0761121fbf
+          path: builder
+      - name: Prepare AX3600 PPE-NSS build
+        working-directory: openwrt
+        env:
+          OPENWRT_DIR: ${{ github.workspace }}/openwrt
+          BUILDER_REPO: ${{ github.workspace }}/builder
+          VARIANT: ppe-nss
+          DEVICE: xiaomi_ax3600
+          FEEDS: |
+            src-git nss https://github.com/JuliusBairaktaris/nss-packages.git;ppe-nss
+            src-git luci https://github.com/JuliusBairaktaris/luci.git;luci-app-ppe-qos
+        run: |
+          set -euo pipefail
+          bash ../builder/scripts/prepare-build.sh
+          # Freeze the two moving feed branches to the reviewed commits.
+          git -C feeds/nss fetch origin 1f60d7e9409930bbd298eae1831c5b76d21eb1d2
+          git -C feeds/nss checkout --detach 1f60d7e9409930bbd298eae1831c5b76d21eb1d2
+          git -C feeds/luci fetch origin f097decc5cf848c81b28db5ffd3f1470847d0004
+          git -C feeds/luci checkout --detach f097decc5cf848c81b28db5ffd3f1470847d0004
+          ./scripts/feeds update -i
+          ./scripts/feeds install -a
+          cat >>.config <<'EOF'
+          CONFIG_TARGET_ROOTFS_INITRAMFS=y
+          CONFIG_PACKAGE_luci-i18n-base-ru=y
+          CONFIG_PACKAGE_kmod-zram=y
+          CONFIG_PACKAGE_zram-swap=y
+          CONFIG_KERNEL_ZRAM_BACKEND_LZO=y
+          CONFIG_KERNEL_ZRAM_BACKEND_LZ4=y
+          CONFIG_KERNEL_ZRAM_BACKEND_ZSTD=y
+          CONFIG_KERNEL_ZRAM_DEF_COMP_ZSTD=y
+          EOF
+          mkdir -p files/etc/uci-defaults
+          cat >files/etc/uci-defaults/99-ax3600-defaults <<'EOF'
+          #!/bin/sh
+          uci -q set luci.main.lang='ru'
+          uci -q commit luci
+          uci -q set system.@system[0].zram_comp_algo='zstd'
+          uci -q commit system
+          exit 0
+          EOF
+          chmod 0755 files/etc/uci-defaults/99-ax3600-defaults
+          make defconfig
+          for symbol in CONFIG_TARGET_qualcommax_ipq807x_DEVICE_xiaomi_ax3600 CONFIG_TARGET_ROOTFS_INITRAMFS CONFIG_PACKAGE_kmod-nss-wifi-drv CONFIG_ATH11K_NSS_WIFI CONFIG_NSS_FIRMWARE_VERSION_12_5 CONFIG_PACKAGE_luci CONFIG_PACKAGE_luci-i18n-base-ru CONFIG_PACKAGE_kmod-zram CONFIG_PACKAGE_zram-swap CONFIG_KERNEL_ZRAM_BACKEND_LZO CONFIG_KERNEL_ZRAM_BACKEND_LZ4 CONFIG_KERNEL_ZRAM_BACKEND_ZSTD CONFIG_KERNEL_ZRAM_DEF_COMP_ZSTD; do
+            grep -qx "${symbol}=y" .config || { echo "::error::Required config missing: ${symbol}"; exit 1; }
+          done
+          echo "Configuration validated."
+      - name: Download sources
+        working-directory: openwrt
+        run: |
+          set -euo pipefail
+          make download -j"$(nproc)"
+      - name: Compile firmware
+        working-directory: openwrt
+        run: |
+          set -euo pipefail
+          make -j"$(nproc)" IGNORE_ERRORS=m || make -j1 V=s IGNORE_ERRORS=m
+      - name: Verify and collect images
+        working-directory: openwrt
+        run: |
+          set -euo pipefail
+          out=$(find bin/targets -type f -name sha256sums -print -quit | xargs -r dirname)
+          [[ -n "$out" ]] || { echo "::error::Target output directory not found"; exit 1; }
+          mapfile -t sysupgrade < <(find "$out" -maxdepth 1 -type f -name '*xiaomi_ax3600*squashfs-sysupgrade.bin')
+          mapfile -t factory < <(find "$out" -maxdepth 1 -type f -name '*xiaomi_ax3600*initramfs-factory.ubi')
+          [[ ${#sysupgrade[@]} -eq 1 ]] || { echo "::error::Expected exactly one AX3600 sysupgrade image, found ${#sysupgrade[@]}"; exit 1; }
+          [[ ${#factory[@]} -eq 1 ]] || { echo "::error::Expected exactly one AX3600 initramfs-factory.ubi, found ${#factory[@]}"; exit 1; }
+          mkdir -p ../artifacts
+          cp "${sysupgrade[0]}" "${factory[0]}" "$out/sha256sums" "$out/config.buildinfo" ../artifacts/
+          (cd ../artifacts && sha256sum * > SHA256SUMS.txt)
+          cp .config ../artifacts/dot-config
+          find bin/targets -type f -name '*.manifest' -exec cp {} ../artifacts/ \;
+      - name: Upload firmware artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: Xiaomi-AX3600-PPE-NSS
+          path: artifacts/
+          if-no-files-found: error
+          retention-days: 30
