@@ -65,6 +65,8 @@ jobs:
           CONFIG_KERNEL_ZRAM_BACKEND_LZ4=y
           CONFIG_KERNEL_ZRAM_BACKEND_ZSTD=y
           CONFIG_KERNEL_ZRAM_DEF_COMP_ZSTD=y
+          # qosify is not required: AX3600 uses the dedicated Qualcomm PPE QoS package.
+          # CONFIG_PACKAGE_qosify is not set
           EOF
           mkdir -p files/etc/uci-defaults
           cat >files/etc/uci-defaults/99-ax3600-defaults <<'EOF'
@@ -106,6 +108,17 @@ jobs:
           (cd ../artifacts && sha256sum * > SHA256SUMS.txt)
           cp .config ../artifacts/dot-config
           find bin/targets -type f -name '*.manifest' -exec cp {} ../artifacts/ \;
+          manifest=$(find "$out" -maxdepth 1 -type f -name '*xiaomi_ax3600.manifest' -print -quit)
+          [[ -n "$manifest" ]] || { echo "::error::AX3600 package manifest not found"; exit 1; }
+          for package in kmod-nss-wifi-drv luci-i18n-base-ru luci-app-qca-ppe-qos kmod-zram zram-swap; do
+            grep -q "^\${package} - " "$manifest" || { echo "::error::Required package missing from image: \${package}"; exit 1; }
+          done
+          if ! grep -q '^openssh-server - ' "$manifest" && ! grep -q '^dropbear - ' "$manifest"; then
+            echo "::error::No SSH server (openssh-server or dropbear) found in AX3600 image"; exit 1
+          fi
+          grep -qx 'CONFIG_KERNEL_ZRAM_DEF_COMP_ZSTD=y' ../artifacts/dot-config || { echo "::error::ZRAM default compressor is not ZSTD"; exit 1; }
+          grep -q "zram_comp_algo='zstd'" files/etc/uci-defaults/99-ax3600-defaults || { echo "::error::ZRAM first-boot default is not set to ZSTD"; exit 1; }
+          echo "AX3600 image package and ZRAM checks passed."
       - name: Upload firmware artifacts
         uses: actions/upload-artifact@v4
         with:
