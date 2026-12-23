@@ -104,8 +104,7 @@ jobs:
           [[ ${#sysupgrade[@]} -eq 1 ]] || { echo "::error::Expected exactly one AX3600 sysupgrade image, found ${#sysupgrade[@]}"; exit 1; }
           [[ ${#factory[@]} -eq 1 ]] || { echo "::error::Expected exactly one AX3600 initramfs-factory.ubi, found ${#factory[@]}"; exit 1; }
           mkdir -p ../artifacts
-          cp "${sysupgrade[0]}" "${factory[0]}" "$out/sha256sums" "$out/config.buildinfo" ../artifacts/
-          (cd ../artifacts && sha256sum * > SHA256SUMS.txt)
+          cp "${sysupgrade[0]}" "${factory[0]}" "$out/config.buildinfo" ../artifacts/
           cp .config ../artifacts/dot-config
           find bin/targets -type f -name '*.manifest' -exec cp {} ../artifacts/ \;
           manifest=$(find "$out" -maxdepth 1 -type f -name '*xiaomi_ax3600.manifest' -print -quit)
@@ -118,7 +117,8 @@ jobs:
           fi
           grep -qx 'CONFIG_KERNEL_ZRAM_DEF_COMP_ZSTD=y' ../artifacts/dot-config || { echo "::error::ZRAM default compressor is not ZSTD"; exit 1; }
           grep -q "zram_comp_algo='zstd'" files/etc/uci-defaults/99-ax3600-defaults || { echo "::error::ZRAM first-boot default is not set to ZSTD"; exit 1; }
-          echo "AX3600 image package and ZRAM checks passed."
+          (cd ../artifacts && sha256sum * > SHA256SUMS.txt && sha256sum -c SHA256SUMS.txt)
+          echo "AX3600 image package, ZRAM and checksum checks passed."
       - name: Upload firmware artifacts
         uses: actions/upload-artifact@v4
         with:
