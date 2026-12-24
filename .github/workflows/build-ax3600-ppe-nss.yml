@@ -26,8 +26,8 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: JuliusBairaktaris/openwrt-ppe-nss
-          # Pinned PPE-NSS source revision reviewed for this AX3600 build.
-          ref: 276a87d5943f29b15802405b836eadd11101ab24
+          # Pinned PPE-NSS source revision from upstream release 2026-12-23.
+          ref: 7344ffaeef565c050a9f7411b6b473d11db3e3bd
           path: openwrt
       - name: Checkout pinned builder
         uses: actions/checkout@v4
